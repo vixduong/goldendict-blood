@@ -2,7 +2,7 @@
 
 Read from [xiaoyifang/goldendict-ng](https://github.com/xiaoyifang/goldendict-ng) at commit `6cf0a61af85696b1b00985f13c436df40e16f444` (2026-12-25). Paths below are relative to that commit; `:N` is a line number. Nothing was built or run: statements about behaviour are read from the code, examples are worked out from it, and anything marked **inferred** goes further than the code shows.
 
-The release `v26.11.3` (tag commit `19ec72d42`) has no change in the lookup code against this commit. The differences in `src/common/`, `src/config.cc` and `src/ui/mainwindow.cc` are Windows window activation, the new-release notice and website script cleanup (`git diff` between the two commits).
+The release `v26.11.3` (tag commit `19ec72d42`) has no change in the lookup code against this commit: `git diff --stat` over `src/` lists only `common/utils.cc` (Windows window activation), `config.cc`/`.hh` and `ui/mainwindow.cc`/`.hh` (new-release notice, website script cleanup) and the dictionary source editor (`ui/edit_dictionaries.*`, `ui/edit_sources_models.*`).
 
 ## Short answer
 
@@ -10,7 +10,7 @@ The release `v26.11.3` (tag commit `19ec72d42`) has no change in the lookup code
 - Suggestions and Articles match differently. Suggestions ignore diacritics, spaces and punctuation. Article lookup is diacritic- and space-sensitive by default.
 - Suggestions include Headwords in which the query starts a later word. Each Dictionary returns at most 40, then the merged list is ranked by score, length difference and text.
 - Articles are shown per Dictionary in group order. StarDict synonyms found in one Dictionary apply to all; MDict redirects stay inside their Dictionary.
-- There is no edit-distance matching. "Close words" is a shortened-prefix search shown only on the not-found page.
+- There is no edit-distance matching. "Close words" is a shortened-prefix search shown only on the not-found page, and recovers only errors near the end of the query.
 - No command-line output, headless mode, library target or tests. The smallest reliable capture tool is a second executable built from the same sources.
 
 ## 1. Folding
@@ -39,7 +39,8 @@ The index key of every Headword and every typed prefix goes through it (`src/dic
 The main window trims the text and calls `WordFinder::prefixMatch` with a maximum of 40 (`src/ui/mainwindow.cc:3225`). The default search mode is Prefix (`src/config.hh:386`); Suffix and MultiWord modes exist and are not covered here.
 
 - Each Headword is indexed under its folded full text **and** under the folded remainder starting at each later word (words split at whitespace or punctuation) (`src/dict/btreeidx.cc:1072`). Prefix search accepts these middle matches (`allowMiddleMatches` is true, `:398` and `:493`). Typing `đien` can suggest `từ điển`.
-- A word-start entry is skipped when its key already holds 1024 entries (`:1144`).
+- A later-word entry is skipped when its key already holds 1024 entries; the entry for the start of a Headword is always added (`:1144`).
+- A query containing `*`, `?`, `[` or `]` switches to wildcard matching even in Prefix mode (`src/dict/btreeidx.cc:158` onwards). Capture queries should avoid these characters or escape them.
 - StarDict and MDict Headwords longer than 100 characters are cut in the index: both call `addWord` without a size, so the default 100 applies (`src/dict/btreeidx.hh:292`, `src/dict/stardict.cc:1850`, `src/dict/mdx.cc:1246`), not the configured `maxHeadwordSize` of 256.
 - MDict header options `KeyCaseSensitive` and `StripKey` are not referenced anywhere in `src/`; the Folding above applies to every MDict Dictionary.
 - **Each Dictionary stops at 40 matches in index order** (folded key, code point order), before any ranking (`src/dict/btreeidx.cc:404`).
@@ -99,9 +100,9 @@ So `hoa` does not open `hoà`, and `icecream` does not open `ice cream`, althoug
 
 ### Nothing found
 
-The page says so, then runs `stemmedMatch` (`src/article_maker.cc:812`): the query is shortened by up to 3 characters, not below 3, and Headwords starting with it and at most 3 characters longer than the original query are collected (`src/wordfinder.hh:122`, `src/dict/btreeidx.cc` `findMatches`). Each Dictionary gives at most 30; at most 15 are listed as "Close words", ranked by shared leading characters (`src/wordfinder.cc:579`). For queries of several words it also lists compound expressions and individual words (`src/article_maker.cc:860`, `:1021`).
+The page says so, then runs `stemmedMatch` (`src/article_maker.cc:812`): the query is shortened by up to 3 characters, not below 3, and Headwords starting with it and at most 3 characters longer than the original query are collected (`src/wordfinder.hh:122`, `src/dict/btreeidx.cc` `findMatches`). Each Dictionary gives about 30 at most; at most 15 are listed as "Close words", ranked by shared leading characters (`src/wordfinder.cc:579`). For queries of several words it also lists compound expressions and individual words (`src/article_maker.cc:860`, `:1021`).
 
-A typo in the middle or at the start of a word finds nothing. This matters for the "close matches" item in the plan: the Reference App gives no result to compare a fuzzy search against, and nothing of this appears in the Suggestion list.
+Only errors within the last 3 folded characters, with at least 3 correct characters before them, can be recovered: `helo` is shortened to `hel` and finds `hello`; `recieve` is shortened only to `reci` and does not find `receive`. For the "close matches" item in the plan, the Reference App therefore gives a limited baseline, on the not-found page only, and none in the Suggestion list.
 
 ## 4. Capturing reference results
 
@@ -112,7 +113,7 @@ A typo in the middle or at the start of a word finds nothing. This matters for t
 
 ### Recommended: a second executable (**inferred**, not built)
 
-Add a target that compiles the same sources with its own `main` in place of `src/main.cc`:
+Add a target that compiles the same sources with its own `main` in place of `src/main.cc`. It needs a running Qt event loop, because `ArticleRequest` uses queued connections (`src/article_maker.cc:477` onwards):
 
 1. Point `HOME` at a temporary directory. Without a `portable` folder, macOS config and indexes live in `~/.goldendict` (`src/config.cc:2457`), and Qt reads `HOME` ([QDir](https://doc.qt.io/qt-6/qdir.html)).
 2. Build a `Config::Class` with the fixture paths and pass it to `GlobalBroadcaster::instance()->setConfig`. Article lookup dereferences the preferences (`src/dict/btreeidx.cc:899` onwards), which are null without it (`src/common/globalbroadcaster.cc:48`).
@@ -122,7 +123,7 @@ Add a target that compiles the same sources with its own `main` in place of `src
 6. Articles: `ArticleMaker::makeDefinitionFor(query, groupId, {}, {})` (`src/article_maker.cc:335`; an unknown group id means all Dictionaries), wait for `finished`, read the data.
 7. Write JSON.
 
-Compare per query: the ordered Suggestion strings; and for Articles the ordered list of (Dictionary name, Headwords, normalised Article text). Do not compare raw HTML, which embeds Dictionary ids derived from file paths (`src/dict/dictionary.cc:583`). Build the group order explicitly rather than relying on load order.
+Compare per query: the ordered Suggestion strings; and for Articles the ordered list of (Dictionary name, normalised Article text). Headwords can also be compared for StarDict, which emits them as `<h3 class="sdct_headwords">`; MDict output is only `<div class="mdict">` around each record (`src/dict/mdx.cc:518`), so comparing its Headwords needs the harness to query the index itself. Do not compare raw HTML, which embeds Dictionary ids derived from file paths (`src/dict/dictionary.cc:583`). Build the group order explicitly rather than relying on load order.
 
 ### No-build alternative (**inferred**, not run)
 
