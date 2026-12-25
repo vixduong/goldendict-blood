@@ -1,0 +1,21 @@
+namespace winprobe
+
+pub enum Msg { Flip, Typed(str) }
+pub struct Probe { checked: bool = false, query: str = "" }
+
+fn draw(s: Probe, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { gap: 12.0, pad: ui.Insets.all(20.0) }) { mut v =>
+        v.field("q", "Search", s.query, ui.FieldSpec {}, |move t: str| Msg.Typed(move t))
+        v.text("echo", s.query, ui.StyleId.none())
+        ui.kit.switch(mut v, "s", "On", s.checked, Msg.Flip, .Dark)
+    }
+}
+
+fn on(mut s: Probe, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Flip => s.checked = !s.checked
+        Msg.Typed(t) => s.query = move t
+    }
+}
+
+pub fn main() -> u8 { provide { ui.WindowHost } { ui.app.run("winprobe", 480.0, 240.0, Probe {}, draw, on) } }

@@ -1,0 +1,43 @@
+namespace winprobe.glass
+
+@derive(Copy, Eq) pub enum Win { Main }
+pub enum Msg { Typed(str) }
+pub struct Probe { query: str = "" }
+
+fn shell(_s: Probe, mut sh: ui.app.Shell<Win, Msg>) {
+    sh.window_with(.Main, "glassprobe", ui.app.WindowSpec {
+        kind: .Standard { initial_size: ui.app.Size { w: 720.0, h: 420.0 }, toolbar: .Unified { sidebar_w: 200.0 } }
+    })
+}
+
+fn draw(_id: Win, s: Probe, mut v: ui.View<Msg>) {
+    v.row("root", ui.Box { h: .Fill }) { mut v =>
+        v.col("side", ui.Box { w: .Fixed { pt: 200.0 }, h: .Fill, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+            v.field("q", "Search", s.query, ui.FieldSpec {}, |move t: str| Msg.Typed(move t))
+            v.text("echo", s.query, ui.StyleId.none())
+        }
+        let card = v.style(ui.Style { glass: ui.Glass.Surface, radius: 16.0 })
+        v.col("main", ui.Box { h: .Fill, pad: ui.Insets.all(24.0), style: card }) { mut v =>
+            v.text("t", "Article pane: tu dien / từ điển", ui.StyleId.none())
+        }
+    }
+}
+
+fn on(mut s: Probe, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg { Msg.Typed(t) => s.query = move t }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let r = ui.app.Runner.open<Win, Msg>()
+        defer r.close()
+        let s = Probe {}
+        let glassed = false
+        while r.next(mut s, shell, draw, on) {
+            if !glassed {
+                glassed = r.with_window(Win.Main, |mut w: ui.Window| { let _ok = w.set_glass(ui.GlassKnobs.glass(ui.GlassStyle.Regular, 16.0)) })
+            }
+        }
+        0u8
+    }
+}
