@@ -71,7 +71,7 @@ Without `sametypesequence`, an article is a run of (type byte, data) fields. Wit
 | `X` | reserved | |
 
 - XDXF references: `<kref>` becomes a headword link (with `#idref`), `<iref>` an external link, `<rref>` an image or a sound button (GD `xdxf2html.cc:374-411`, `:616-687`).
-- GD bug: with `sametypesequence`, it tests the first **data** byte rather than the type letter for upper-case types (`stardict.cc:994`). Such a field is dropped unless its data starts with an upper-case ASCII letter **(inferred)**.
+- GD bug: with `sametypesequence`, it tests the first **data** byte rather than the type letter for upper-case types (`stardict.cc:994`). For a non-last field the byte tested is the first byte of the length prefix. When the test fails, GD stops and drops that field and the rest of the article **(inferred)**.
 
 ### Resources
 
@@ -82,17 +82,18 @@ Without `sametypesequence`, an article is a run of (type byte, data) fields. Wit
 ### Other GD behaviour that affects comparison
 
 - Any `dicttype` is refused (`stardict.cc:1915-1917`).
+- Headwords over 100 characters are cut, and a multi-word headword is also indexed from the start of each later word (`src/dict/btreeidx.hh:292`, `btreeidx.cc:1072-1183`). GD does the word indexing for StarDict only below a configured headword count (`stardict.cc:1976`), and always for MDX (`mdx.cc:1242-1247`).
 - An article request uses at most the first 10 matching entries, and ignores alternate forms when there are 100 or more (`stardict.cc:1339-1363`).
 
 ## MDict
 
 ### Files and header
 
-- `name.mdx` holds headwords and articles; `name.mdd` holds resources as path to bytes (WM `fileformat.md`, "Concepts"). GD also loads volumes `name.1.mdd`, `name.2.mdd`, …, stopping at the first gap (GD `src/dict/mdx.cc:1328-1348`).
+- `name.mdx` holds headwords and articles; `name.mdd` holds resources as path to bytes (WM `fileformat.md`, "Concepts"). When `name.mdd` exists, GD also loads volumes `name.1.mdd`, `name.2.mdd`, …, stopping at the first gap (GD `src/dict/mdx.cc:1328-1348`).
 - Layout: u32 big-endian header length, an XML tag in UTF-16LE, then its Adler-32 stored little-endian (WM "Header Section"; GD `src/dict/mdictparser.cc:287-308`).
-- Attributes: `GeneratedByEngineVersion`, `RequiredEngineVersion`, `Encrypted`, `Encoding`, `Format` (`Html` or `Text`), `Title`, `Description`, `CreationDate`, `Compact`/`Compat`, `StyleSheet`, `KeyCaseSensitive`, `DataSourceFormat`, `RegisterBy`, `RegCode` (WM). The meaning of several is only known to the official client.
+- Attributes: `GeneratedByEngineVersion`, `RequiredEngineVersion`, `Encrypted`, `Encoding`, `Format` (`Html` or `Text`), `Title`, `Description`, `CreationDate`, `Compact`/`Compat`, `StyleSheet`, `KeyCaseSensitive`, `DataSourceFormat`, `RegisterBy`, `RegCode` (WM), and `Left2Right`, which GD reads (`mdictparser.cc:369`). The meaning of several is only known to the official client.
 - The header is not always valid XML. GD removes control characters and extracts `StyleSheet` with a regex before parsing (`mdictparser.cc:311-328`); PG uses a regex for every attribute (`pyglossary/plugin_lib/readmdict.py:161-167`). A lenient attribute scanner is safer than a strict XML parser **(inferred)**.
-- Encodings: UTF-8, UTF-16 (little-endian), GBK, Big5 (WM). GD maps GBK and GB2312 to GB18030 and an empty value to UTF-16LE (`mdictparser.cc:334-340`). `.mdd` paths are UTF-16.
+- Encodings: UTF-8, UTF-16 (little-endian), GBK, Big5 (WM). GD maps GBK and GB2312 to GB18030 and an empty value to UTF-16LE (`mdictparser.cc:334-340`). `.mdd` paths are UTF-16 before 3.0; `readmdict` reads them as UTF-8 in 3.x (`readmdict.py:401-410`, `:685`).
 - A `Title` that is empty or `Title (No HTML code allowed)` is replaced by the file name (`mdictparser.cc:368-383`).
 
 ### Versions 1.x and 2.x
@@ -133,7 +134,9 @@ The only source read is the `readmdict.py` copy in PG and MU.
 
 - Numbers are 8 bytes and the encoding is forced to UTF-8 (`readmdict.py:401-410`).
 - After the header the file is a sequence of typed sections (u32 type, u64 size): record data, record index, key data, key index. A reader needs only key data and record data (`:425-468`, `:576-609`).
+- The key data and record data sections each begin with a u32 block count and a u64 total size (`:456-463`, `:584-588`).
 - Within those, each block is preceded by u32 decompressed size and u32 compressed size. The block starts with a little-endian info word: low nibble compression (0, 1 LZO, 2 zlib), next nibble encryption (0, 1 the XOR chain, 2 Salsa20/8), next byte the number of encrypted bytes. Then an Adler-32 (`:169-222`).
+- A header that does not end in two zero bytes is treated as not UTF-16 (`:358-362`).
 - The Adler-32 covers the decrypted, **still compressed** data in 3.x, and the decompressed data before 3.0 (`:201-220`).
 - The key comes from the header's `UUID`: XXH64 digests of its two halves, concatenated (`:117-129`). Without a `UUID` it is RIPEMD-128 of the block's checksum bytes (`:178-180`). `python-xxhash` digests are [big-endian bytes](https://github.com/ifduyue/python-xxhash/blob/7320e931f850e63c865a25367549b6558b5b07ed/README.rst).
 - PG runs records through the same block decoder for 2.x (`:638`), so the info word's encryption nibble may occur in 2.x record blocks. GD accepts only the three exact type values.
@@ -146,7 +149,7 @@ The only source read is the `readmdict.py` copy in PG and MU.
 - **Stylesheet markers.** With a `StyleSheet` attribute, `` `N` `` in the text stands for a prefix/suffix pair; the attribute is triples of lines (number, prefix, suffix) (`mdictparser.cc:342-353`, `:600-636`).
 - **CSS and JavaScript** arrive as `.mdd` entries or inline. GD serves external scripts and leaves inline ones in place (`mdx.cc:989-1002`), so the Article renderer has to decide whether to run dictionary JavaScript. CSS may be UTF-16; GD checks for a BOM, then valid UTF-8, then the dictionary encoding (`mdx.cc:648-677`).
 - **Resource names.** `.mdd` paths look like `\image.png`. GD turns `/` into `\`, adds the leading `\`, lets a loose file in the dictionary's folder win over `.mdd` (`mdx.cc:1216-1239`), and matches without regard to case (`src/dict/btreeidx.cc:65-103`, `:899-933`).
-- **Headword matching** in GD goes through Folding (NFKD, no marks, punctuation or whitespace, case folded), then a stricter filter (`src/common/folding.cc:21-41`, `btreeidx.cc:899-933`). Redirect targets are resolved this way too.
+- **Headword matching** in GD goes through Folding (NFKD, no marks, punctuation or whitespace, case folded), then a stricter filter (`src/common/folding.cc:21-41`, `btreeidx.cc:899-933`). Redirect targets are resolved this way too. `đ` has no Unicode decomposition and the case-folding table only maps `Đ` to `đ` (`src/common/inc_case_folding.hh`), so in GD the query `tu dien` would not match `từ điển` **(inferred)**, unlike the example under Folding in `GLOSSARY.md`.
 
 ## Input is untrusted
 
@@ -177,6 +180,6 @@ Checked by reading and `git grep`, not by compiling. Blood's README calls it ear
 
 - How common 3.x, LZO, registered, GBK or Big5 files are. Testing on the owner's own Source Dictionaries would settle what to build first.
 - What the official MDict client does with `Compact`, `KeyCaseSensitive` and `DataSourceFormat`.
-- The 3.x header's text encoding and any 3.x `.mdd` differences. No 3.x file was examined.
+- Whether `readmdict`'s 3.x handling is complete and correct. No real 3.x file, or any other real dictionary file, was examined.
 - Which encoding a StarDict `l` field uses; the file does not say.
 - Where dictzip version 2 comes from.
