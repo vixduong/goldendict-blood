@@ -1,0 +1,24 @@
+namespace chromespike.model
+
+// All window state lives here, in Blood; AppKit only displays what it is given.
+pub struct Model { pub query: str = "", pub selected: str = "" }
+
+/// The sidebar rows for a query, newline separated.
+pub fn rows(query: str) -> str {
+    let words: Vec<str> = ["apple", "tu dien", "tulip", "tuna", "từ điển", "window"]
+    for i in 0..30 { words.push("word ${i}") }
+    let out = ""
+    for word in words {
+        if word.starts_with(query) {
+            if !out.is_empty() { out.push("\n") }
+            out.push(word)
+        }
+    }
+    out
+}
+
+test "rows follow the query" {
+    assert(rows("tu") == "tu dien\ntulip\ntuna")
+    assert(rows("từ") == "từ điển")
+    assert(rows("zzz") == "")
+}

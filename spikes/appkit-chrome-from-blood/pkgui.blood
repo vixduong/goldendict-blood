@@ -1,0 +1,59 @@
+namespace chromespike.pkgui
+
+@derive(Copy, Eq) pub enum Win { Main }
+@derive(Copy) pub enum Msg { Chrome, PaneClick, PaneKey }
+pub struct State { model: chromespike.model.Model, fd: i32 = -1, clicks: u64 = 0, keys: u64 = 0, stop: bool = false }
+
+fn shell(s: State, mut sh: ui.app.Shell<Win, Msg>) {
+    sh.window(.Main, "chromespike", 760.0, 460.0)
+    if s.fd >= 0 { sh.fd(s.fd, Msg.Chrome) }
+}
+
+fn draw(_id: Win, s: State, mut v: ui.View<Msg>) {
+    v.key(.Char { ch: 122u32 }, ui.Mods {}, Msg.PaneKey)
+    v.col("pane", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets.all(70.0) }) { mut v =>
+        v.text("a", "pkg/ui pane. Article: ${s.model.selected}", ui.StyleId.none())
+        v.text("q", "Query held by Blood: ${s.model.query}", ui.StyleId.none())
+        v.text("c", "pane clicks ${s.clicks}, pane keys ${s.keys}", ui.StyleId.none())
+    }
+    v.on_click(Msg.PaneClick)
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { ui.WindowHost, chromespike.shim.Chrome } {
+        chromespike.shim.Chrome.prepare_app()
+        let r = ui.app.Runner.open<Win, Msg>()
+        defer r.close()
+        let s = State { model: chromespike.model.Model {} }
+        let buf = Vec.filled<u8>(512, 0u8)
+        while r.next(mut s, shell, draw, |mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>| {
+            match move msg {
+                Msg.PaneClick => { s.clicks += 1; std.sys.Stdio.eprintln("[blood] pane click") }
+                Msg.PaneKey => { s.keys += 1; std.sys.Stdio.eprintln("[blood] pane key z") }
+                Msg.Chrome => {
+                    while true {
+                        let n = chromespike.shim.Chrome.next_event(0, mut buf)
+                        if n == 0 { break }
+                        let event = std.text.from_utf8_slice(buf[0..n]) catch { std.Malformed { .. } => "?" }
+                        std.sys.Stdio.eprintln("[blood] event ${event}")
+                        if event.starts_with("Q") {
+                            s.model.query = event[1..event.len()].clone()
+                            chromespike.shim.Chrome.set_rows(std.bytes.of_str(chromespike.model.rows(s.model.query)))
+                        } else if event.starts_with("S") {
+                            s.model.selected = event[1..event.len()].clone()
+                        } else if event == "X" {
+                            cmds.quit()
+                        }
+                    }
+                }
+            }
+        }) {
+            if s.fd < 0 {
+                s.fd = chromespike.shim.Chrome.adopt(r.window_handle(Win.Main))
+                chromespike.shim.Chrome.set_rows(std.bytes.of_str(chromespike.model.rows("")))
+                r.invalidate_all()
+            }
+        }
+    }
+    0u8
+}

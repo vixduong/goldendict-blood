@@ -1,0 +1,10 @@
+namespace chromespike.shim
+
+pub extern service Chrome {
+    fn open_native() = "chrome_open_native";
+    fn prepare_app() = "chrome_prepare_app";
+    fn adopt(host: u64) -> i32 = "chrome_adopt";
+    fn next_event(wait_ms: u64, mut out: [u8]) -> u64 = "chrome_next_event";
+    fn set_rows(rows: [u8]) = "chrome_set_rows";
+    fn set_content(text: [u8]) = "chrome_set_content";
+}
